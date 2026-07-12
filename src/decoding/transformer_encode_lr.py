@@ -166,9 +166,17 @@ def _train_encoder(tr_data: dict, val_data: dict, model: TasteTransformer,
     Train the shared encoder, early-stopping on a validation split drawn from the
     fold's TRAIN trials only. Best-validation weights are restored.
 
-    The full per-epoch ``(epoch, train_loss, val_loss)`` history is returned:
-    the *training* loss is the scientific payload of this mode (see the module
-    docstring — it is compared against ``ln(3)``), not just a diagnostic.
+    Two histories are returned. ``history`` is the usual
+    ``(epoch, train_loss, val_loss)`` of the optimised objective. ``head_history``
+    additionally breaks the loss down **per head** (taste and concentration
+    cross-entropy separately) whenever ``two_heads`` is set.
+
+    The per-head split is essential, not cosmetic. With two heads the optimised
+    loss is ``w*L_taste + (1-w)*L_conc``; because concentration is easy, that
+    combined number can fall below ``ln(3)`` even while ``L_taste`` sits exactly
+    at ``ln(3)``. Comparing the combined loss to ``ln(3)`` would therefore
+    misstate the headline result. It is ``L_taste`` on the TRAINING set that must
+    be checked against ``ln(3)``, and that is what is recorded here.
     """
     criterion = nn.CrossEntropyLoss()
     taste_wt = model.taste_weight
@@ -176,37 +184,57 @@ def _train_encoder(tr_data: dict, val_data: dict, model: TasteTransformer,
     tr_loader = _loader_from_tensors(tr_data, batch_size, shuffle=True)
     val_loader = _loader_from_tensors(val_data, batch_size, shuffle=False)
 
-    def _batch_loss(batch) -> torch.Tensor:
+    def _batch_loss(batch) -> tuple[torch.Tensor, float, float]:
+        """Returns (optimised loss, taste CE, conc CE); the CEs are NaN if single-head."""
         rates, depths, regions, mask, taste_i, conc_i, cond_i = (
             b.to(DEVICE) for b in batch)
         if model.two_heads:
             t_logits, c_logits = model(rates, depths, regions, mask)
-            return (taste_wt * criterion(t_logits, taste_i)
-                    + (1 - taste_wt) * criterion(c_logits, conc_i))
-        return criterion(model(rates, depths, regions, mask), cond_i)
+            t_ce = criterion(t_logits, taste_i)
+            c_ce = criterion(c_logits, conc_i)
+            loss = taste_wt * t_ce + (1 - taste_wt) * c_ce
+            return loss, float(t_ce.item()), float(c_ce.item())
+        loss = criterion(model(rates, depths, regions, mask), cond_i)
+        return loss, float("nan"), float("nan")
 
     best_val = float("inf")
     best_state = None
     no_improve = 0
     epoch_stopped = max_epochs
     history: list[tuple[int, float, float]] = []
+    head_history: list[dict] = []
 
     for epoch in range(max_epochs):
         model.train()
-        tr_losses = []
+        tr_losses, tr_taste, tr_conc = [], [], []
         for batch in tr_loader:
             optimizer.zero_grad()
-            loss = _batch_loss(batch)
+            loss, t_ce, c_ce = _batch_loss(batch)
             loss.backward()
             optimizer.step()
             tr_losses.append(loss.item())
+            tr_taste.append(t_ce)
+            tr_conc.append(c_ce)
         train_loss = float(np.mean(tr_losses))
 
         model.eval()
+        val_losses, val_taste, val_conc = [], [], []
         with torch.no_grad():
-            val_loss = float(np.mean([_batch_loss(b).item() for b in val_loader]))
+            for batch in val_loader:
+                loss, t_ce, c_ce = _batch_loss(batch)
+                val_losses.append(loss.item())
+                val_taste.append(t_ce)
+                val_conc.append(c_ce)
+        val_loss = float(np.mean(val_losses))
 
         history.append((epoch + 1, train_loss, val_loss))
+        head_history.append({
+            "epoch": epoch + 1,
+            "train_taste_loss": float(np.mean(tr_taste)),
+            "train_conc_loss": float(np.mean(tr_conc)),
+            "val_taste_loss": float(np.mean(val_taste)),
+            "val_conc_loss": float(np.mean(val_conc)),
+        })
 
         if val_loss < best_val - 1e-3:
             best_val = val_loss
@@ -222,7 +250,7 @@ def _train_encoder(tr_data: dict, val_data: dict, model: TasteTransformer,
         model.load_state_dict(best_state)
 
     final = history[-1]
-    return model, epoch_stopped, final[1], final[2], history
+    return model, epoch_stopped, final[1], final[2], history, head_history
 
 
 # ---------------------------------------------------------------------------
@@ -330,7 +358,7 @@ def cv_decode_transformer_encode_lr(
     taste_accs, conc_accs, joint_accs = [], [], []
     y_taste_true_all, y_taste_pred_all = [], []
     y_conc_true_all, y_conc_pred_all = [], []
-    all_epoch_histories = []
+    all_epoch_histories, all_head_histories = [], []
     train_losses_fold, val_losses_fold, epochs_per_fold = [], [], []
     n_params = None
 
@@ -381,7 +409,7 @@ def cv_decode_transformer_encode_lr(
         n_params = sum(p.numel() for p in model.parameters())
         optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
 
-        model, ep, tr_loss, vl_loss, fold_hist = _train_encoder(
+        model, ep, tr_loss, vl_loss, fold_hist, fold_head_hist = _train_encoder(
             tr_data, val_data, model, optimizer,
             max_epochs=max_epochs, patience=patience, batch_size=batch_size,
         )
@@ -389,11 +417,15 @@ def cv_decode_transformer_encode_lr(
         train_losses_fold.append(tr_loss)
         val_losses_fold.append(vl_loss)
         all_epoch_histories.append(fold_hist)
+        all_head_histories.append(fold_head_hist)
 
-        min_train_loss = min(h[1] for h in fold_hist)
+        # The taste head's TRAINING cross-entropy is the quantity of interest
+        # (vs ln(3)); the combined two-head loss is not comparable to it.
+        fold_min_taste = (min(h["train_taste_loss"] for h in fold_head_hist)
+                          if two_heads else min(h[1] for h in fold_hist))
         log.debug(f"    fold {fold_i + 1}/{total_folds}: real trials "
                   f"train={len(tr_rows)} val={len(val_rows)} | epochs={ep}"
-                  f" | min train_loss={min_train_loss:.4f} (ln3={LN3:.4f})"
+                  f" | min train taste loss={fold_min_taste:.4f} (ln3={LN3:.4f})"
                   f" | final val={vl_loss:.4f}")
 
         # ── Stage 2a: encoder logits for EVERY real trial ────────────────────
@@ -519,6 +551,17 @@ def cv_decode_transformer_encode_lr(
     gap_mean = float(np.mean(val_losses_fold)) - float(np.mean(train_losses_fold))
     min_train_loss = float(min(h[1] for hist in all_epoch_histories for h in hist))
 
+    # Capacity control. With two heads the optimised loss mixes taste and
+    # concentration, so it is the TASTE head's training cross-entropy that must be
+    # compared with ln(3); with a single 6-way head the reference is ln(6).
+    if two_heads:
+        min_train_taste = float(min(h["train_taste_loss"]
+                                    for hist in all_head_histories for h in hist))
+        reference, ref_name = LN3, "ln(3), 3-way taste"
+    else:
+        min_train_taste = min_train_loss
+        reference, ref_name = math.log(len(conditions)), f"ln({len(conditions)}), joint"
+
     log.info(f"  [Transformer->LR] params={n_params}"
              f" | epochs avg={np.mean(epochs_per_fold):.0f}"
              f" | train_loss={np.mean(train_losses_fold):.4f}"
@@ -526,10 +569,11 @@ def cv_decode_transformer_encode_lr(
              f" | taste={np.mean(taste_accs):.3f}±{np.std(taste_accs):.3f}"
              f"  conc={np.mean(conc_accs):.3f}±{np.std(conc_accs):.3f}"
              f"  joint={np.mean(joint_accs):.3f}±{np.std(joint_accs):.3f}")
-    log.info(f"  [Transformer->LR] CAPACITY CONTROL: lowest TRAINING loss over all "
-             f"folds/epochs = {min_train_loss:.4f} vs ln(3) = {LN3:.4f} "
-             f"({'ABOVE' if min_train_loss >= LN3 else 'below'} chance cross-entropy) "
-             f"— see epoch_losses.csv")
+    log.info(f"  [Transformer->LR] CAPACITY CONTROL: lowest TASTE training loss over "
+             f"all folds/epochs = {min_train_taste:.4f}  vs chance = {reference:.4f} "
+             f"({ref_name}) -> "
+             f"{'NEVER fell below chance' if min_train_taste >= reference else 'fell below chance'}"
+             f"  — per-epoch values in epoch_losses.csv")
 
     return {
         **_summarise(taste_accs, conc_accs, joint_accs),
@@ -540,10 +584,13 @@ def cv_decode_transformer_encode_lr(
         "taste_classes": taste_classes,
         "conc_classes": conc_classes,
         "epoch_histories": all_epoch_histories,
+        "head_histories": all_head_histories,
         "train_loss_mean": float(np.mean(train_losses_fold)),
         "val_loss_mean": float(np.mean(val_losses_fold)),
         "gap_mean": gap_mean,
         "min_train_loss": min_train_loss,
+        "min_train_taste_loss": min_train_taste,
+        "chance_cross_entropy": reference,
         "decoder": "transformer_encode_lr",
         "lr_C": lr_C,
         "two_heads": two_heads,

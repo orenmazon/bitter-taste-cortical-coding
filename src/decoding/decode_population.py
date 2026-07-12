@@ -447,16 +447,33 @@ def save_epoch_losses(res: dict, out_dir: Path) -> None:
     if not hists:
         return
 
-    rows = [
-        {"fold": fi + 1, "epoch": ep, "train_loss": tr, "val_loss": vl}
-        for fi, hist in enumerate(hists) for ep, tr, vl in hist
-    ]
+    # Per-head losses are recorded by the two-stage encoder when --two_heads is
+    # set. They matter: the optimised two-head loss mixes taste and concentration,
+    # so only the TASTE head's cross-entropy is comparable with ln(3).
+    head_hists = res.get("head_histories") or []
+
+    rows = []
+    for fi, hist in enumerate(hists):
+        heads = head_hists[fi] if fi < len(head_hists) else []
+        by_epoch = {h["epoch"]: h for h in heads}
+        for ep, tr, vl in hist:
+            row = {"fold": fi + 1, "epoch": ep, "train_loss": tr, "val_loss": vl}
+            row.update({k: v for k, v in by_epoch.get(ep, {}).items() if k != "epoch"})
+            rows.append(row)
+
     pd.DataFrame(rows).to_csv(out_dir / "epoch_losses.csv", index=False)
 
-    min_train = min(r["train_loss"] for r in rows)
-    verdict = "NEVER fell below chance" if min_train >= LN3 else "fell below chance"
-    log.info(f"  Training loss: minimum over all folds/epochs = {min_train:.4f}"
-             f"  (ln(3) = {LN3:.4f}, chance cross-entropy for 3-way taste) -> {verdict}")
+    if "train_taste_loss" in rows[0]:
+        min_train = min(r["train_taste_loss"] for r in rows)
+        what, reference = "TASTE-head training loss", res.get("chance_cross_entropy", LN3)
+    else:
+        min_train = min(r["train_loss"] for r in rows)
+        what = "training loss"
+        reference = res.get("chance_cross_entropy", LN3)
+
+    verdict = "NEVER fell below chance" if min_train >= reference else "fell below chance"
+    log.info(f"  Minimum {what} over all folds/epochs = {min_train:.4f}"
+             f"  (chance cross-entropy = {reference:.4f}; ln(3) = {LN3:.4f}) -> {verdict}")
     log.info(f"  Saved per-epoch losses -> {out_dir / 'epoch_losses.csv'}")
 
 
@@ -635,6 +652,8 @@ def decode_group(sessions_data: list[dict], args: argparse.Namespace,
             "train_loss": res["train_loss_mean"],
             "val_loss": res["val_loss_mean"],
             "min_train_loss": res.get("min_train_loss", np.nan),
+            "min_train_taste_loss": res.get("min_train_taste_loss", np.nan),
+            "chance_cross_entropy": res.get("chance_cross_entropy", np.nan),
             "ln3": LN3,
             "gap": res["gap_mean"],
             "two_heads": res["two_heads"],

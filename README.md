@@ -12,9 +12,10 @@ Three methodologically independent approaches — a **linear decoder**, a **tran
 decoder**, and a **generative hidden Markov model** — converge on the same answer.
 The population tells you *how bitter* a stimulus is with near-perfect reliability
 (81–95% accuracy), but it carries **little decodable information about *which* bitter
-compound** was delivered (at or near chance). Critically, the transformer's training
-loss never fell below `ln(3)` — the model could not fit taste identity *even on the
-training set*. The signal is genuinely weak in the data; this is not a modelling failure.
+compound** was delivered (at or near chance). Critically, the transformer's **taste-head
+training cross-entropy never fell below `ln(3)`** — the model could not fit taste identity
+*even on the data it was trained on*. The signal is genuinely weak in the data; this is
+not a modelling failure.
 
 ---
 
@@ -111,7 +112,9 @@ there to be found.**
 ### 2. Hidden Markov model — *how do the dynamics unfold on single trials?*
 
 A **structured feed-forward Poisson HMM**, following Moran & Katz 2014 and
-Sadacca et al. 2016. Spike counts in 10 ms bins over 0 – 2.5 s.
+Sadacca et al. 2016. Spike counts in **10 ms bins** over **−0.2 – 2.5 s**. The window
+starts *before* stimulus onset on purpose: the baseline states can only be estimated
+from pre-stimulus activity.
 
 The state space is not free — it is **architecturally constrained** to encode the
 hypothesis:
@@ -178,11 +181,20 @@ Mean ± SD across folds.
 | Transformer *(per-session)* | 33.3% | = chance; concentration 75.8% |
 | Transformer-encoder → LR | 30.1% | concentration **90.8%** |
 
-> **The decisive observation:** the transformer's **training loss never fell below
-> `ln(3)`** — i.e. it could not fit taste identity *even on the data it was trained on*.
-> A model with this much capacity failing to memorise the training set is strong
-> evidence that the label carries no learnable structure. **The signal is absent from
-> the data, not missed by the model.**
+> **The decisive observation:** the transformer's **taste-head training cross-entropy
+> never fell below `ln(3)` = 1.0986** — the chance cross-entropy for 3 classes. It could
+> not fit taste identity *even on the data it was trained on*. A model with this much
+> capacity failing to memorise its own training set is strong evidence that the label
+> carries no learnable structure. **The signal is absent from the data, not missed by
+> the model.**
+>
+> This is measured on the **taste head specifically**, not the combined two-head
+> objective. The combined loss is `w·L_taste + (1−w)·L_conc`, and since concentration
+> fits easily it drags the combined figure below `ln(3)` even when the taste term is
+> pinned at chance — so comparing *that* to `ln(3)` would be meaningless. The decoder
+> writes `epoch_losses.csv` with `train_taste_loss` and `train_conc_loss` as separate
+> columns, and `summary.csv` records `min_train_taste_loss` against
+> `chance_cross_entropy`.
 
 ### HMM (structured feed-forward Poisson HMM, GC, 6 sessions, 5-fold CV, 540 held-out trials)
 
@@ -379,7 +391,7 @@ python -m src.decoding.decode_population \
 python -m src.decoding.decode_population \
     --rat_dirs /path/to/data/rat1 --rat_names rat1 \
     --gc_ranges 900,2200 --s1_ranges 2200,3840 \
-    --region gc --epoch late --decoder transformer \
+    --region gc --epoch late --decoder transformer --two_heads \
     --pooling per_session \
     --out_folder /path/to/output/decode_gc_tfm_persession
 ```
@@ -392,7 +404,7 @@ python -m src.decoding.decode_population \
 python -m src.decoding.decode_population \
     --rat_dirs /path/to/data/rat1 --rat_names rat1 \
     --gc_ranges 900,2200 --s1_ranges 2200,3840 \
-    --region gc --epoch late --decoder transformer --tfm_encode_lr \
+    --region gc --epoch late --decoder transformer --two_heads --tfm_encode_lr \
     --out_folder /path/to/output/decode_gc_tfm_encode_lr
 ```
 
@@ -418,7 +430,7 @@ python -m src.hmm.hmm_taste_states \
     --n_epochs   3 \
     --emission   poisson \
     --bin_ms     10 \
-    --win_start  0.0 --win_end 2.5 \
+    --win_start  -0.2 --win_end 2.5 \
     --cv_folds   5 \
     --out_folder /path/to/output/hmm_gc
 ```
