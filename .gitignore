@@ -44,7 +44,14 @@ figures/
 *.tif
 *.tiff
 
-# Exception: schematic diagrams that contain NO data are tracked deliberately.
+# Exception: the hand-made schematics in docs/figures/ are drawn from hard-coded
+# geometry and contain NO data, so they ARE tracked.
+#
+# The directory must be un-ignored BEFORE its contents: git does not descend into
+# an excluded directory, so a bare "!docs/figures/*.png" would never be reached
+# (the parent "figures/" rule already pruned the walk) and the schematics would
+# silently vanish from the repo, leaving broken images in the README.
+!docs/figures/
 !docs/figures/*.png
 !docs/figures/*.svg
 
