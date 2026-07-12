@@ -1,0 +1,134 @@
+# =============================================================================
+# Example per-rat configuration for src/preprocessing/run_rat_pipeline.py
+#
+#   python -m src.preprocessing.run_rat_pipeline --config configs/example_rat.yaml
+#
+# Copy this file once per animal and edit the marked values. Nothing here is
+# real: all paths are placeholders and all depth ranges are dummies.
+# =============================================================================
+
+rat_name: "<RAT_ID>"
+rat_root: "/path/to/data/<RAT_ID>"          # holds the session folders
+output_root: "/path/to/output/<RAT_ID>"     # analysis_results are written here
+
+sampling_rate_hz: 30000
+
+# A re-sorted session is saved alongside the original with "new" in its name.
+# true = always use the re-sort. Both gates (g0/g1) of a day are kept regardless:
+# they are separate probe insertions, not duplicates.
+prefer_new_sessions: true
+
+
+# -----------------------------------------------------------------------------
+# Anatomy
+# -----------------------------------------------------------------------------
+# Units are assigned to gustatory cortex (GC) or somatosensory cortex (S1) by
+# their depth along the probe shank (um from the tip).
+#
+# !!! THE NUMBERS BELOW ARE PLACEHOLDERS AND WILL NOT BE CORRECT FOR ANY ANIMAL.
+# !!! The GC/S1 boundary depends on the actual insertion — angle, depth, and
+# !!! where the shank ended up. Set these PER RAT from the post-hoc histology
+# !!! (lesion / DiI track) combined with the probe geometry. Using another rat's
+# !!! values will silently mislabel the region of every unit.
+depth_ranges_um:
+  GC: [1000, 2000]
+  S1: [2000, 3000]
+
+
+# -----------------------------------------------------------------------------
+# Stimulus design: 3 tastants x 2 concentrations = 6 conditions
+# -----------------------------------------------------------------------------
+# Each taste delivery is signalled by a rising edge on one NIDQ digital line.
+# The line -> condition mapping is fixed by how the delivery rig is wired, so it
+# must match the wiring of the session being analysed. (Note the gap: line 6 is
+# unused, hence 1,2,3,4,5,7.)
+digital_line_to_condition:
+  1: "quinine_low"
+  2: "quinine_high"
+  3: "dena_low"
+  4: "dena_high"
+  5: "prop_low"
+  7: "prop_high"
+
+# The same 6 conditions decomposed into the two crossed factors. This is what
+# makes the 2-way ANOVA (and the taste-vs-concentration contrasts everywhere
+# downstream) possible: taste identity and intensity can be dissociated.
+condition_factors:
+  quinine_low:  { taste: "quinine", concentration: "low" }
+  quinine_high: { taste: "quinine", concentration: "high" }
+  dena_low:     { taste: "dena",    concentration: "low" }
+  dena_high:    { taste: "dena",    concentration: "high" }
+  prop_low:     { taste: "prop",    concentration: "low" }
+  prop_high:    { taste: "prop",    concentration: "high" }
+
+
+# -----------------------------------------------------------------------------
+# Baseline stability gate
+# -----------------------------------------------------------------------------
+# Concentration is delivered in blocks (all low, then all high). A unit whose
+# PRE-stimulus rate differs between the two blocks is drifting, not responding —
+# and would fake a concentration effect. Kept only if BOTH a Welch t-test and a
+# Mann-Whitney U give p >= alpha.
+baseline_stability:
+  enabled: true
+  alpha: 0.01
+  baseline_window_s: [-1.0, 0.0]
+  min_trials: 3          # fewer trials than this in a block => cannot test, unit kept
+
+
+# -----------------------------------------------------------------------------
+# Responsivity gate
+# -----------------------------------------------------------------------------
+responsivity:
+  # "zetapy"  = ZETA test (Montijn et al. 2021). Parameter-free: no response
+  #             window and no bin size to choose, so the test cannot be tuned to
+  #             the window where the response happens to look best. DEFAULT.
+  # "maxstat" = permutation alternative over 4 fixed windows, max-|t| corrected.
+  method: "zetapy"
+
+  only_group: "good"             # Kilosort/Phy quality label to test
+  baseline_window_s: [-1.0, 0.0] # used for the effect-size gate and for reporting
+
+  # --- ZETA parameters (method: "zetapy") ---
+  alpha: 0.05
+  use_max_dur_s: 2.0             # dblUseMaxDur: response window length analysed
+  resamp_num: 500                # intResampNum: more = finer p-value resolution
+  jitter_size: 3.0               # dblJitterSize: jitter scale of the null
+  stitch: true                   # boolStitch
+  direct_quantile: false         # boolDirectQuantile (only for very high resamp_num)
+  restrict_range_s: [-.inf, .inf]  # tplRestrictRange
+
+  # Effect-size gate: a unit must change its rate by at least this much (Hz)
+  # between baseline and [0, use_max_dur_s]. Statistical reliability alone does
+  # not make a response physiologically meaningful.
+  min_delta_hz: 1.0
+
+  # Conditions with fewer trials than this are not tested.
+  min_trials: 3
+
+  # --- MaxStat parameters (only read when method: "maxstat") ---
+  # response_windows_s: [[0.0, 0.25], [0.25, 0.8], [0.8, 1.5], [0.0, 2.0]]
+  # n_perm: 1000
+  # two_sided: true
+  # rng_seed: 0
+  # min_peak_delta_hz: 1.0
+
+  # --- Import zetapy from a local checkout instead of the installed package ---
+  # zetapy_import: "local"
+  # zetapy_local_path: "/path/to/zetapy_repo"   # folder CONTAINING the zetapy package
+
+
+# -----------------------------------------------------------------------------
+# Coding epochs
+# -----------------------------------------------------------------------------
+# Cortical taste responses are not stationary: they pass through an early
+# somatosensory/detection phase, a middle chemosensory-identity phase, and a late
+# palatability phase (Katz et al. 2001; Jones et al. 2007). The ANOVA is run in
+# each window separately so that a taste effect can be localised in time.
+epochs_windows_s:
+  early:  [0.0, 0.2]
+  middle: [0.2, 0.8]
+  late:   [0.8, 1.5]
+  full:   [0.0, 1.5]
+
+anova_alpha: 0.05

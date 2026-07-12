@@ -1,0 +1,91 @@
+# ---------------------------------------------------------------------------
+# DATA — never commit. This is unpublished thesis data.
+# ---------------------------------------------------------------------------
+*.npy
+*.npz
+*.pkl
+*.pickle
+*.h5
+*.hdf5
+*.mat
+*.bin
+*.dat
+*.tsv
+
+# Kilosort / Phy outputs
+kilosort4/
+spike_seconds.npy
+spike_clusters.npy
+cluster_info.tsv
+cluster_group.tsv
+
+# Cached parsed sessions (contains real spike data)
+session_cache/
+*_cache/
+cache/
+
+# Stimulus onset files
+*_corr.txt
+
+# ---------------------------------------------------------------------------
+# RESULTS & FIGURES made from real data
+# ---------------------------------------------------------------------------
+results/
+output/
+outputs/
+analysis_results/
+psth_responsive/
+figures/
+*.csv
+*.png
+*.pdf
+*.svg
+*.eps
+*.tif
+*.tiff
+
+# Exception: schematic diagrams that contain NO data are tracked deliberately.
+!docs/figures/*.png
+!docs/figures/*.svg
+
+# ---------------------------------------------------------------------------
+# Logs
+# ---------------------------------------------------------------------------
+*.log
+logs/
+decoder_log.txt
+
+# ---------------------------------------------------------------------------
+# Local / personal config — may contain real lab paths and rat IDs
+# ---------------------------------------------------------------------------
+configs/*.yaml
+!configs/example_rat.yaml
+.env
+*.local.yaml
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+venv/
+env/
+.venv/
+.ipynb_checkpoints/
+
+# ---------------------------------------------------------------------------
+# Editors / OS
+# ---------------------------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.zip

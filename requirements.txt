@@ -1,0 +1,28 @@
+# Core scientific stack
+numpy==1.26.4
+scipy==1.13.1
+pandas==2.2.2
+matplotlib==3.9.0
+statsmodels==0.14.2
+
+# Decoding
+scikit-learn==1.5.0
+torch==2.3.1
+
+# Hidden Markov Model
+# NOTE: hmmlearn is pinned. src/hmm/models.py subclasses PoissonHMM and overrides
+# _do_mstep() to re-impose the transition mask after every EM update. That is a
+# private API — do not upgrade without re-checking that the mask still holds.
+hmmlearn==0.3.3
+
+# Spike-train distance + topological data analysis
+elephant==1.1.0
+neo==0.13.1
+quantities==0.15.0
+ripser==0.6.8
+
+# Responsivity testing (preprocessing)
+zetapy==3.0.0
+
+# Config
+PyYAML==6.0.1
